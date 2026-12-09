@@ -224,8 +224,19 @@ export async function PUT(request: Request) {
     const email = await getAuthUserEmail(request);
     if (!email) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { id, sheetName, date, amount, category, note } = await request.json();
-    if (id === undefined || !sheetName || !date || amount === undefined || !category) {
+    const {
+      id,
+      originalDate,
+      sheetName,
+      date,
+      amount,
+      category,
+      note,
+      isPaid,
+      type: txType,
+      bankAccount,
+    } = await request.json();
+    if (!sheetName || !date || amount === undefined || !category) {
       return NextResponse.json({ error: 'Invalid parameters' }, { status: 400 });
     }
 
@@ -243,18 +254,52 @@ export async function PUT(request: Request) {
       }
     }
 
-    const rowIndex = id + 1; // row index in sheet is id + 1
+    const rangeEnd = sheetName === 'Family_Expenses' ? 'F' : 'H';
+    const rows = await service.getSheetData(spreadsheetId, `${sheetName}!A:${rangeEnd}`);
 
-    // Updates: Date (col A), Amount (col B), Category (col C), Note (col D)
-    const updates = [
-      { range: `${sheetName}!A${rowIndex}`, values: [[date]] },
-      { range: `${sheetName}!B${rowIndex}`, values: [[amount]] },
-      { range: `${sheetName}!C${rowIndex}`, values: [[category]] },
-      { range: `${sheetName}!D${rowIndex}`, values: [[note || '']] }
-    ];
+    let rowIndex = -1;
+    let existingRow: string[] | undefined;
+    const matchDate = (originalDate || '').toString().trim();
+    if (matchDate) {
+      const matchedIdx = rows.findIndex((row, idx) => idx > 0 && String(row[0] ?? '').trim() === matchDate);
+      if (matchedIdx !== -1) {
+        rowIndex = matchedIdx + 1;
+        existingRow = rows[matchedIdx];
+      }
+    }
+    if (rowIndex === -1 && id !== undefined && id !== null) {
+      const parsedId = Number(id);
+      if (!Number.isNaN(parsedId) && parsedId >= 1 && parsedId < rows.length) {
+        rowIndex = parsedId + 1;
+        existingRow = rows[parsedId];
+      }
+    }
+    if (rowIndex === -1) {
+      return NextResponse.json({ error: 'Transaction not found for update' }, { status: 404 });
+    }
 
-    for (const update of updates) {
-      await service.updateSheetData(spreadsheetId, update.range, update.values);
+    if (sheetName === 'Family_Expenses') {
+      const rowValues = [
+        date,
+        amount,
+        category,
+        note ?? existingRow?.[3] ?? '',
+        existingRow?.[4] ?? email,
+        existingRow?.[5] ?? '',
+      ];
+      await service.updateRow(spreadsheetId, `${sheetName}!A${rowIndex}:F${rowIndex}`, rowValues);
+    } else {
+      const rowValues = [
+        date,
+        amount,
+        category,
+        note ?? existingRow?.[3] ?? '',
+        isPaid !== undefined ? isPaid : (existingRow?.[4] ?? true),
+        txType || existingRow?.[5] || 'Expense',
+        existingRow?.[6] || email,
+        bankAccount || existingRow?.[7] || 'Canara Bank',
+      ];
+      await service.updateRow(spreadsheetId, `${sheetName}!A${rowIndex}:H${rowIndex}`, rowValues);
     }
 
     return NextResponse.json({ success: true });

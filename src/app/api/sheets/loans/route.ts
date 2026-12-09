@@ -249,16 +249,22 @@ export async function POST(request: Request) {
           await service.updateSheetData(spreadsheetId, `Monthly_Expenses!G${rNum}:H${rNum}`, [[nowIso, email]]);
         }
 
-        // Send Notification to Mom and Abhilash as requested:
-        // "as ajesh paid loan 'loan-name' amount 'amount' at 'date'"
+        // Send Notification to other family members & increment Paid Months
         let payerDisplayName = 'Ajesh';
         try {
           const loansRows = await service.getSheetData(spreadsheetId, 'Loans!A:N');
-          const matchedLoan = loansRows.slice(1).find(
-            (r) => String(r[0] ?? '').trim().toLowerCase() === loanKey.toString().trim().toLowerCase()
+          const matchedLoanIdx = loansRows.findIndex(
+            (r, idx) => idx > 0 && String(r[0] ?? '').trim().toLowerCase() === loanKey.toString().trim().toLowerCase()
           );
-          if (matchedLoan && matchedLoan[12]) {
-            payerDisplayName = String(matchedLoan[12]).trim();
+          const matchedLoan = matchedLoanIdx !== -1 ? loansRows[matchedLoanIdx] : null;
+          if (matchedLoan) {
+            if (matchedLoan[12]) {
+              payerDisplayName = String(matchedLoan[12]).trim();
+            }
+            const currentPaid = parseInt(String(matchedLoan[11] ?? '0'), 10) || 0;
+            const totalTenure = parseInt(String(matchedLoan[10] ?? '0'), 10) || 0;
+            const nextPaid = totalTenure > 0 ? Math.min(totalTenure, currentPaid + 1) : currentPaid + 1;
+            await service.updateSheetData(spreadsheetId, `Loans!L${matchedLoanIdx + 1}`, [[nextPaid.toString()]]);
           }
         } catch (_) {}
 
@@ -287,26 +293,19 @@ export async function POST(request: Request) {
           console.error('[Loans] Failed to append notification row:', e);
         }
 
-        // 2. Dispatch FCM Push Notification to Mom & Abhilash
+        // 2. Dispatch FCM Push Notification to all other family members (plus Mom & Abhilash)
         try {
           const membersRows = await service.getSheetData(spreadsheetId, 'Family_Members!A:G');
           const familyMembers = membersRows.slice(1).filter(
             (m) => String(m[0] ?? '').trim().toUpperCase() === targetCode
           );
 
+          const actorEmail = email.trim().toLowerCase();
           const targetEmails = new Set<string>();
           for (const m of familyMembers) {
             const mEmail = String(m[1] ?? '').trim().toLowerCase();
-            const mRole = String(m[2] ?? '').trim().toLowerCase();
-            const mNick = String(m[4] ?? '').trim().toLowerCase();
             if (!mEmail.includes('@')) continue;
-
-            // Abhilash (Admin)
-            if (mEmail.includes('abhilash') || mRole === 'admin' || mNick.includes('abhilash')) {
-              targetEmails.add(mEmail);
-            }
-            // Mom (Nisha)
-            if (mEmail.includes('nisha') || mNick.includes('nisha') || mNick.includes('mom') || mNick.includes('mother')) {
+            if (mEmail !== actorEmail) {
               targetEmails.add(mEmail);
             }
           }
@@ -337,7 +336,7 @@ export async function POST(request: Request) {
         }
       }
 
-      return NextResponse.json({ success: true });
+      return NextResponse.json({ success: true, alreadyPaid: wasAlreadyPaid });
     }
 
     if (action === 'addLoanExpense') {
