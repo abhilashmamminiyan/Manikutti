@@ -45,10 +45,13 @@ export async function GET(request: Request) {
     });
 
     const testRole = url.searchParams.get('role') || url.searchParams.get('testRole');
-    let roleName = testRole || userFamily[2]?.toString().trim() || 'Basic';
-    if (!testRole && userFamily[1]?.toLowerCase().includes('abhilash') && (!userFamily[2] || userFamily[2].toString().trim().toLowerCase() === 'basic')) {
-      roleName = 'Basic';
-    }
+    const adminEmails = (process.env.ADMIN_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const isAdminEnv = adminEmails.includes(email.toLowerCase());
+    const storedRole = userFamily[2]?.toString().trim() || '';
+    const roleName = testRole || storedRole || (isAdminEnv ? 'Admin' : 'Basic');
     const rolesConfig = await getFamilyRolesConfig(service, spreadsheetId, familyCode);
     const permissions = resolveEffectivePermissions(rolesConfig, roleName);
 

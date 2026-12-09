@@ -416,6 +416,7 @@ Return ONLY a pure JSON object with these exact keys:
 
     const amount = typeof parsed.amount === 'number' ? parsed.amount : parseFloat(parsed.amount) || 0;
 
+    const normalizedDefaultBank = defaultBank === 'Canara Bank' ? 'Canara Bank' : 'SBI';
     const finalResult: ParsedVoiceExpense = {
       action,
       count,
@@ -423,7 +424,12 @@ Return ONLY a pure JSON object with these exact keys:
       category: finalCategory,
       note: parsed.note || query,
       type: finalType,
-      bankAccount: parsed.bankAccount === 'Canara Bank' ? 'Canara Bank' : 'SBI',
+      bankAccount:
+        parsed.bankAccount === 'Canara Bank'
+          ? 'Canara Bank'
+          : parsed.bankAccount === 'SBI'
+            ? 'SBI'
+            : normalizedDefaultBank,
       rawText: query,
       confidence: action === 'delete' ? 0.95 : (amount > 0 ? 0.95 : 0.2),
     };

@@ -481,11 +481,21 @@ export function resolveEffectivePermissions(
   config: FamilyRolesConfig,
   roleName: string
 ): PermissionsMap {
+  const normalizedRole = (roleName || 'Member').trim().toLowerCase();
+  if (normalizedRole === 'admin') {
+    const adminPerms = createPermissionsMap(true);
+    if (!config.aiEnabled) {
+      adminPerms.ai_screenshot_extraction = false;
+      adminPerms.ai_advisor = false;
+    }
+    return adminPerms;
+  }
+
   const targetRole =
     config.roles[roleName] ||
     config.roles[
       Object.keys(config.roles).find(
-        (k) => k.toLowerCase() === (roleName || 'Member').trim().toLowerCase()
+        (k) => k.toLowerCase() === normalizedRole
       ) || 'Member'
     ] ||
     buildDefaultRolesConfig().roles.Member;

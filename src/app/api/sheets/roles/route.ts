@@ -69,8 +69,13 @@ export async function POST(request: Request) {
     const memberRows = await service.getSheetData(spreadsheetId, 'Family_Members!A:G');
     const cleanEmail = email.trim().toLowerCase();
     const callerRow = memberRows.slice(1).find((r) => r[1]?.toString().trim().toLowerCase() === cleanEmail);
+    const adminEmails = (process.env.ADMIN_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const isAdminCaller = callerRow?.[2]?.toString().trim().toLowerCase() === 'admin' || adminEmails.includes(cleanEmail);
 
-    if (!callerRow || callerRow[2]?.toString().trim() !== 'Admin') {
+    if (!callerRow || !isAdminCaller) {
       return NextResponse.json({ error: 'Forbidden: Only Admins can manage roles & feature permissions.' }, { status: 403 });
     }
 
