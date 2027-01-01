@@ -34,9 +34,18 @@ interface V1DailyLog {
   linkedTransactionId?: string | null;
 }
 
+interface V1Saving365Tick {
+  id: string;
+  year: number;
+  amount: number;
+  savedDateUtc: string;
+  note?: string;
+}
+
 const TX_HEADER = ['ID', 'DateUTC', 'Type', 'IncomeKind', 'PaymentMode', 'Amount', 'Category', 'Note', 'Location', 'FixedBillId'];
 const BILL_HEADER = ['ID', 'Title', 'DefaultAmount', 'Category', 'DueDay', 'IsActive'];
 const LOG_HEADER = ['ID', 'DateUTC', 'ActivityTitle', 'EventType', 'Location', 'Note', 'LinkedTransactionId'];
+const SAVING_365_HEADER = ['ID', 'Year', 'Amount', 'SavedDateUTC', 'Note'];
 
 function rowToTransaction(row: unknown[]): V1Transaction | null {
   const id = (row[0] ?? '').toString().trim();
@@ -123,6 +132,33 @@ function dailyLogToRow(log: V1DailyLog): unknown[] {
   ];
 }
 
+function rowToSaving365Tick(row: unknown[]): V1Saving365Tick | null {
+  const id = (row[0] ?? '').toString().trim();
+  if (!id) return null;
+  const year = Number(row[1] ?? 2027);
+  const amount = Number(row[2] ?? 0);
+  if (!Number.isFinite(year) || !Number.isFinite(amount) || amount < 1 || amount > 365) {
+    return null;
+  }
+  return {
+    id,
+    year,
+    amount,
+    savedDateUtc: (row[3] ?? '').toString().trim(),
+    note: (row[4] ?? '').toString(),
+  };
+}
+
+function saving365TickToRow(tick: V1Saving365Tick): unknown[] {
+  return [
+    tick.id.trim(),
+    Number(tick.year),
+    Number(tick.amount),
+    tick.savedDateUtc,
+    tick.note ?? '',
+  ];
+}
+
 function mergeById<T extends { id: string }>(existing: T[], incoming: T[]): T[] {
   const byId = new Map<string, T>();
   for (const item of existing) {
@@ -137,16 +173,18 @@ function mergeById<T extends { id: string }>(existing: T[], incoming: T[]): T[] 
 }
 
 async function readAll(gs: GoogleSheetsService, spreadsheetId: string) {
-  const [txRows, billRows, logRows] = await Promise.all([
+  const [txRows, billRows, logRows, saving365Rows] = await Promise.all([
     gs.getSheetData(spreadsheetId, 'Transactions_2027!A2:J'),
     gs.getSheetData(spreadsheetId, 'Fixed_Bills_2027!A2:F'),
     gs.getSheetData(spreadsheetId, 'Daily_Logs_2027!A2:G'),
+    gs.getSheetData(spreadsheetId, 'Saving_365_2027!A2:E'),
   ]);
 
   return {
     transactions: txRows.map(rowToTransaction).filter((x): x is V1Transaction => x !== null),
     fixedBills: billRows.map(rowToFixedBill).filter((x): x is V1FixedBill => x !== null),
     dailyLogs: logRows.map(rowToDailyLog).filter((x): x is V1DailyLog => x !== null),
+    saving365: saving365Rows.map(rowToSaving365Tick).filter((x): x is V1Saving365Tick => x !== null),
   };
 }
 
@@ -198,6 +236,7 @@ export async function POST(request: Request) {
     const incomingTx: V1Transaction[] = Array.isArray(body?.transactions) ? body.transactions : [];
     const incomingBills: V1FixedBill[] = Array.isArray(body?.fixedBills) ? body.fixedBills : [];
     const incomingLogs: V1DailyLog[] = Array.isArray(body?.dailyLogs) ? body.dailyLogs : [];
+    const incomingSaving365: V1Saving365Tick[] = Array.isArray(body?.saving365) ? body.saving365 : [];
 
     const gs = new GoogleSheetsService(email);
     const spreadsheetId = await gs.findOrCreateSheet('Personal');
@@ -218,6 +257,12 @@ export async function POST(request: Request) {
     const mergedLogs = mergeById(
       current.dailyLogs,
       incomingLogs.filter((l) => l && l.id && l.activityTitle)
+    );
+    const mergedSaving365 = mergeById(
+      current.saving365,
+      incomingSaving365.filter(
+        (s) => s && s.id && Number(s.year) > 0 && Number(s.amount) >= 1 && Number(s.amount) <= 365
+      )
     );
 
     const writes: Promise<unknown>[] = [];
@@ -246,6 +291,14 @@ export async function POST(request: Request) {
         ])
       );
     }
+    if (incomingSaving365.length > 0) {
+      writes.push(
+        gs.updateSheetData(spreadsheetId, 'Saving_365_2027!A1:E', [
+          SAVING_365_HEADER,
+          ...mergedSaving365.map(saving365TickToRow),
+        ])
+      );
+    }
 
     if (writes.length > 0) {
       await Promise.all(writes);
@@ -257,10 +310,12 @@ export async function POST(request: Request) {
       transactions: mergedTx,
       fixedBills: mergedBills,
       dailyLogs: mergedLogs,
+      saving365: mergedSaving365,
       counts: {
         transactions: mergedTx.length,
         fixedBills: mergedBills.length,
         dailyLogs: mergedLogs.length,
+        saving365: mergedSaving365.length,
       },
     });
   } catch (error) {
@@ -286,7 +341,7 @@ export async function DELETE(request: Request) {
     const body = await request.json().catch(() => ({}));
     const table = (body?.table ?? '').toString();
     const id = (body?.id ?? '').toString().trim();
-    if (!id || !['transactions', 'fixedBills', 'dailyLogs'].includes(table)) {
+    if (!id || !['transactions', 'fixedBills', 'dailyLogs', 'saving365'].includes(table)) {
       return NextResponse.json({ error: 'Invalid table or id' }, { status: 400 });
     }
 
@@ -301,7 +356,9 @@ export async function DELETE(request: Request) {
         ? 'Transactions_2027'
         : table === 'fixedBills'
           ? 'Fixed_Bills_2027'
-          : 'Daily_Logs_2027';
+          : table === 'dailyLogs'
+            ? 'Daily_Logs_2027'
+            : 'Saving_365_2027';
 
     const ids = await gs.getSheetData(spreadsheetId, `${tabName}!A:A`);
     const rowIndex = ids.findIndex((row, idx) => idx > 0 && (row[0] ?? '').toString().trim() === id);

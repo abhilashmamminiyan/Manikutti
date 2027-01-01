@@ -320,7 +320,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
     setInitialType,
   }), [isLoggedIn, mounted, status, theme, session, isAddModalOpen, lastRefresh, categories, incomeCategories, pendingItems, role, isCalculatorOpen, prefillAmount, calculatorHistory, initialType]);
 
-  if (!mounted || status === 'loading' || showSplash) {
+  const isPublicInstantRoute = pathname === '/saving-365';
+
+  if (!mounted || (!isPublicInstantRoute && (status === 'loading' || showSplash))) {
     return <LoadingScreen />;
   }
 
