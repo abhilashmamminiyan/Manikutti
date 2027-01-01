@@ -7,6 +7,7 @@ import { Providers } from './providers';
 export const metadata: Metadata = {
   title: 'Manikutti',
   description: 'Finance tracking app migrated to Next.js.',
+  manifest: '/manifest.json',
   icons: {
     icon: '/favicon.png',
   },
